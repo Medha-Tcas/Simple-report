@@ -80,9 +80,14 @@ th .fb:hover{opacity:1;background:var(--accb)}th .fb.on{opacity:1;background:var
 .fpop .fl{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:3px 6px}
 .fpop .fl label{display:flex;align-items:center;gap:7px;padding:2px 0;white-space:nowrap}
 .fpop .fn2{color:var(--mut);font-size:11px;margin-top:4px}
+#loader{position:fixed;inset:0;z-index:999;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(15,20,27,.55);backdrop-filter:blur(2px)}
+#loader .spin{width:46px;height:46px;border:4px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:ldspin .8s linear infinite}
+#loader .ltxt{color:#fff;font:600 14px system-ui,-apple-system,sans-serif;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+@keyframes ldspin{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
+<div id="loader"><div class="spin"></div><div class="ltxt">Working…</div></div>
 <header class="top">
  <div class="brand"><b>Report</b></div>
  <div class="tools">
