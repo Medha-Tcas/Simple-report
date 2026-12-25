@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log collector</title>
+<style>
+:root { color-scheme: light dark; --bg: #f4f6f8; --panel: #fff; --text: #17212b; --dim: #5a6876; --line: #d9e0e6;
+  --accent: #1f5fa8; --on-accent: #fff; --good: #17714a; --warn: #8a5a00; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #12181e; --panel: #1b232b; --text: #e6ebef; --dim: #9dabb7; --line: #2f3b46;
+  --accent: #7db4f0; --on-accent: #10202f; --good: #6fcf9f; --warn: #e5b454; --bad: #ff9a90; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+h1 { font-size: 22px; margin: 0 auto 0 0; }
+h2 { font-size: 16px; margin: 28px 0 8px; }
+button { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button:disabled { opacity: .55; cursor: default; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.scroll { overflow-x: auto; }
+#sheet { padding: 12px 14px; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+#sheetText { flex: 1 1 320px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 13px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+.time, .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.state { font-weight: 600; white-space: nowrap; }
+.dim { color: var(--dim); }
+.small { font-size: 13px; }
+pre { margin: 4px 0 12px; padding: 10px 12px; overflow-x: auto; font: 13px/1.5 Consolas, monospace; }
+#notice { min-height: 1.4em; margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Log collector</h1>
+  <button id="pauseAll">Pause all</button>
+  <button id="sync" class="main">Sync now</button>
+</header>
+<p id="notice" role="status"></p>
+<section id="sheet" class="panel"><div id="sheetText">Loading…</div><button id="script">Copy Google script</button></section>
+<div class="panel scroll"><table>
+  <thead><tr><th>PC</th><th>State</th><th>Last event</th><th>Events today</th><th>Last new log data</th><th>Since start</th><th></th></tr></thead>
+  <tbody id="machines"></tbody>
+</table></div>
+<section id="unknown" hidden>
+  <h2>Lines not recognised</h2>
+  <p class="dim small">These are shown here only and are never sent. If they matter, adjust the patterns under "rules" in config.json.</p>
+  <div id="unknownLines"></div>
+</section>
+<h2>Latest events</h2>
+<div class="panel scroll"><table>
+  <thead><tr><th>Time</th><th>PC</th><th>Code</th><th>Event</th><th>Signal</th><th>Value</th><th>State</th><th>Google Sheet</th></tr></thead>
+  <tbody id="records"></tbody>
+</table></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const STATE_CLASS = { Collecting: 'good', Starting: 'dim', Paused: 'warn', 'Some files unreadable': 'warn', 'Not reachable': 'bad' };
+let allPaused = false;
+
+function el(tag, cls, ...content) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...content.filter(c => c !== null && c !== undefined).map(c => c instanceof Node ? c : String(c)));
+  return node;
+}
+async function call(path, body) {
+  const options = { headers: { 'X-Collector': '1' } };
+  if (body) Object.assign(options, { method: 'POST', body: JSON.stringify(body) });
+  const reply = await fetch(path, options);
+  if (!reply.ok) throw new Error('The collector refused the request.');
+  return reply;
+}
+function notice(text, cls = 'dim') { $('notice').textContent = text; $('notice').className = cls; }
+async function act(work, done) {
+  try { await work(); notice(done); } catch (e) { notice(e instanceof TypeError ? 'The collector is not running.' : e.message, 'bad'); }
+  refresh();
+}
+const pause = (machine, paused) =>
+  act(() => call('/api/pause', { machine, paused }), `${machine || 'All PCs'} ${paused ? 'paused' : 'resumed'}.`);
+const short = t => t ? t.slice(0, 19) : '–';
+
+function showSheet(s) {
+  const waiting = `${s.waiting} event${s.waiting === 1 ? '' : 's'} waiting to be sent.`;
+  let state = ['good', 'Google Sheet connected'], text = s.last_sent ? `Last sent ${s.last_sent}. ${waiting}` : waiting;
+  if (!s.connected) { state = ['warn', 'Google Sheet not connected']; text = `Events are kept on this PC. ${waiting}`; }
+  else if (s.error) { state = ['bad', 'Sending failed']; text = `${s.error} It will be tried again. ${waiting}`; }
+  $('sheetText').replaceChildren(el('span', 'state ' + state[0], state[1]), ' ', el('span', '', text));
+}
+function machineRow(m) {
+  const button = el('button', '', m.paused ? 'Resume' : 'Pause');
+  button.dataset.machine = m.name;
+  button.setAttribute('aria-label', `${button.textContent} ${m.name}`);
+  button.onclick = () => pause(m.name, !m.paused);
+  const problems = m.paused ? [] : m.error ? [m.error] : Object.entries(m.problems).slice(0, 3).map(([f, p]) => `${f}: ${p}`);
+  const last = m.last;
+  return el('tr', '',
+    el('td', '', el('strong', '', m.name)),
+    el('td', '', el('span', 'state ' + STATE_CLASS[m.state], m.state), ...problems.map(p => el('div', 'small dim', p))),
+    el('td', '', last ? [last.code, last.event, last.state].filter(Boolean).join(' ') : '–', last ? el('div', 'small dim time', short(last.time)) : null),
+    el('td', 'num', m.today),
+    el('td', 'time', short(m.new_data)),
+    el('td', 'small', `${m.counts.kept} kept, ${m.counts.filtered} filtered out, ${m.counts.unrecognised} not recognised`),
+    el('td', '', button));
+}
+function show(v) {
+  showSheet(v.sheet);
+  const focused = document.activeElement?.dataset?.machine;
+  $('machines').replaceChildren(...v.machines.map(machineRow));
+  if (focused) document.querySelector(`[data-machine="${focused}"]`)?.focus();
+  allPaused = v.machines.every(m => m.paused);
+  $('pauseAll').textContent = allPaused ? 'Resume all' : 'Pause all';
+  const unknown = v.machines.filter(m => m.unrecognised_lines.length);
+  $('unknown').hidden = !unknown.length;
+  $('unknownLines').replaceChildren(...unknown.flatMap(m => [el('strong', '', m.name), el('pre', 'panel', m.unrecognised_lines.join('\n'))]));
+  $('records').replaceChildren(...(v.records.length ? v.records.map(r => el('tr', '',
+    el('td', 'time', r.time.slice(0, 23)), el('td', '', r.machine), el('td', '', r.code), el('td', '', r.event), el('td', '', r.signal),
+    el('td', 'num', r.value), el('td', '', r.state), el('td', r.sent ? 'good' : 'dim', r.sent ? 'Sent' : 'Waiting')))
+    : [el('tr', '', Object.assign(el('td', 'dim', 'No events yet. New log lines appear here as they are written.'), { colSpan: 8 }))]));
+}
+let failed = false;
+async function refresh() {
+  try {
+    show(await (await call('/api/state')).json());
+    if (failed) notice('');
+    failed = false;
+  } catch (e) {
+    failed = true;
+    notice('The collector is not running. Start it again to update this page.', 'bad');
+  }
+}
+$('pauseAll').onclick = () => pause(null, !allPaused);
+$('sync').onclick = () => act(() => call('/api/sync', {}), 'Reading all PCs that are not paused, and sending what is waiting.');
+$('script').onclick = () => act(async () => navigator.clipboard.writeText(await (await call('/api/script')).text()),
+  'Script copied with your key in it. Paste it into Extensions > Apps Script of your Google Sheet.');
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

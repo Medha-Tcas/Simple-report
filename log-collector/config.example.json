@@ -1,0 +1,25 @@
+{
+  "dashboard_port": 8765,
+  "poll_seconds": 10,
+  "publish_seconds": 60,
+  "sheet": { "url": "", "key": "" },
+  "machines": [
+    { "name": "PC1", "folder": "//PC1/Logs", "files": "**/*.log", "start": "end", "rules": "default" },
+    { "name": "PC2", "folder": "//PC2/Logs", "files": "**/*.log", "start": "end", "rules": "default" },
+    { "name": "PC3", "agent": "http://192.168.1.13:8766", "agent_key": "paste the key the agent shows", "start": "end", "rules": "default" }
+  ],
+  "rules": {
+    "default": {
+      "encoding": "utf-8",
+      "formats": [
+        { "pattern": "^\\[?(?P<time>\\d[\\d/.-]+[ T]\\d\\d:\\d\\d:\\d\\d(?:[.,]\\d+)?)\\]?[\\s,;|-]+(?:\\[?(?P<state>INFO|WARN(?:ING)?|ERROR|FAULT|ALARM|CRITICAL|FATAL)\\]?[\\s,;|:-]+)?(?:(?P<code>[A-Z]{1,5}[-_]?\\d{2,5})[\\s,;|:-]+)?(?P<event>.*?)(?:[\\s,;|]+(?P<signal>[A-Za-z_]\\w*)\\s*=\\s*(?P<value>\\S+))?$" }
+      ],
+      "time_formats": [
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f",
+        "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M:%S.%f", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S.%f"
+      ],
+      "keep": [ { "code": ".+" }, { "state": "WARN.*|ERROR|FAULT|ALARM|CRITICAL|FATAL" } ],
+      "drop": []
+    }
+  }
+}
